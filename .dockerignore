@@ -1,0 +1,11 @@
+.git
+.github
+.gitignore
+.gitattributes
+k8s
+README.md
+LICENSE
+*.crt
+*.key
+*.pem
+response

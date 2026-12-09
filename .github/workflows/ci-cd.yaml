@@ -1,0 +1,139 @@
+name: Wisecow CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  IMAGE_NAME: wisecow-app
+  K8S_NAMESPACE: wisecow
+
+jobs:
+  build-and-push:
+    name: Build, Test, and Push Docker Image
+    runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+      image_sha_tag: ${{ steps.meta.outputs.image_sha_tag }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine image tags
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if [ -z "${{ secrets.DOCKERHUB_USERNAME }}" ]; then
+              echo "::error::DOCKERHUB_USERNAME secret is not configured."
+              exit 1
+            fi
+            IMAGE_REF="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}"
+          else
+            IMAGE_REF="local/${{ env.IMAGE_NAME }}"
+          fi
+          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "image_sha_tag=${IMAGE_REF}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image for smoke testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: |
+            ${{ steps.meta.outputs.image_sha_tag }}
+            ${{ steps.meta.outputs.image_ref }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test container locally on runner
+        run: |
+          docker run -d --name wisecow-ci-test -p 4499:4499 "${{ steps.meta.outputs.image_sha_tag }}"
+          trap 'docker rm -f wisecow-ci-test >/dev/null 2>&1 || true' EXIT
+          sleep 2
+          echo "Container user: $(docker exec wisecow-ci-test id)"
+          RESPONSE=$(curl -fsS http://127.0.0.1:4499)
+          echo "$RESPONSE"
+          echo "$RESPONSE" | grep -q "<pre>"
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push Docker image to Docker Hub (SHA + latest)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_sha_tag }}
+            ${{ steps.meta.outputs.image_ref }}:latest
+          cache-from: type=gha
+
+  deploy-to-kubernetes:
+    name: Deploy to Remote Kubernetes Cluster
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    # Configurable CD: Set repository variable CD_ENABLED=true when deploying to a
+    # remotely accessible Kubernetes cluster (local Minikube is not reachable from GitHub runners).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig from GitHub Secret
+        env:
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+        run: |
+          if [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "::error::KUBE_CONFIG_DATA secret is missing while CD_ENABLED is true."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$RUNNER_TEMP/.kube/config"
+          chmod 600 "$RUNNER_TEMP/.kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/.kube/config" >> "$GITHUB_ENV"
+
+      - name: Apply Kubernetes manifests
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/deployment.yaml
+          kubectl apply -f k8s/service.yaml
+          kubectl apply -f k8s/ingress.yaml
+
+      - name: Update Deployment image to commit SHA
+        run: |
+          kubectl set image deployment/wisecow-deployment \
+            wisecow="${{ needs.build-and-push.outputs.image_sha_tag }}" \
+            --namespace "${{ env.K8S_NAMESPACE }}"
+
+      - name: Wait for Deployment rollout
+        run: |
+          kubectl rollout status deployment/wisecow-deployment \
+            --namespace "${{ env.K8S_NAMESPACE }}" \
+            --timeout=180s
+
+      - name: Verify deployment resources
+        run: |
+          kubectl get deployment,pods,svc,ingress -n "${{ env.K8S_NAMESPACE }}"
+
+      - name: Clean up kubeconfig file
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/.kube"

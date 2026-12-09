@@ -1,0 +1,13 @@
+# Never commit TLS private keys, local certificates, or real Kubernetes secret manifests
+*.key
+*.crt
+*.pem
+k8s/tls-secret.yaml
+
+# Runtime named pipe created by wisecow.sh when run locally
+response
+app/response
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
