@@ -402,3 +402,260 @@ Add your verification screenshots here before submitting:
 - [x] No private keys or hardcoded credentials committed to the repository (`tls-secret.yaml.example` provided)
 - [x] GitHub Actions CI/CD workflow created in `.github/workflows/ci-cd.yaml`
 - [x] Comprehensive `README.md` with Mermaid diagram, commands, secrets guide, and troubleshooting
+
+
+---
+
+# Problem Statement 2 – Bash Automation Scripts
+
+## 1. Introduction
+
+This section covers **Problem Statement 2** of the AccuKnox DevOps Trainee Practical Assessment: building two production-minded **Bash automation scripts** to monitor Linux system health and verify HTTP/HTTPS application availability, complete with configurable thresholds/timeouts, structured terminal reports, error handling, and timestamped logging.
+
+---
+
+## 2. Objective 1 – System Health Monitoring
+
+**[scripts/system_monitor.sh](file:///c:/Users/kadam/OneDrive/Desktop/AccuKnox_Assessment/scripts/system_monitor.sh)** inspects real-time Linux resource utilization and active processes, compares metrics against configurable warning thresholds (default: `80%`), prints a formatted report, and logs results and warnings with timestamps.
+
+---
+
+## 3. Objective 4 – Application Health Checker
+
+**[scripts/app_health_checker.sh](file:///c:/Users/kadam/OneDrive/Desktop/AccuKnox_Assessment/scripts/app_health_checker.sh)** probes any HTTP/HTTPS URL with `curl` using a configurable timeout (default: `10` seconds), classifies the application as `UP` (`HTTP 200–299`) or `DOWN` (`HTTP 300–599`, connection refused, DNS failure, or timeout), reports response time, and logs every check.
+
+---
+
+## 4. Features of Both Scripts
+
+### `system_monitor.sh`
+- **Real CPU usage** calculated from `/proc/stat` across a 1-second sample window (no hardcoded values).
+- **Memory monitoring** via `free -m` (total MB, used MB, and utilization percentage).
+- **Root filesystem disk monitoring** via `df -Ph /`.
+- **Top 5 CPU-consuming and Top 5 Memory-consuming processes** via `ps`.
+- **Customizable thresholds** via CLI flags (`-c`, `-m`, `-d`) or environment variables (`CPU_THRESHOLD`, `MEMORY_THRESHOLD`, `DISK_THRESHOLD`), defaulting to `80%`.
+- **Automatic timestamped logging** into `scripts/logs/system_monitor.log` (creates `scripts/logs/` automatically).
+- **Graceful error handling** for missing commands, invalid thresholds, and metric read failures.
+
+### `app_health_checker.sh`
+- **Accepts target URL** via command-line argument.
+- **HTTP/HTTPS status classification**: `200–299` → `UP`; `300–599`, connection refused, DNS error, or timeout → `DOWN`.
+- **Measures total response time** in seconds via `curl`.
+- **Customizable timeout** via `-t <seconds>` or `TIMEOUT` environment variable (default: `10` seconds), plus optional `-k` for self-signed HTTPS certificates.
+- **Clean error handling** for missing `curl`, missing URL, invalid URL syntax, and unreachable hosts without noisy raw errors.
+- **Automatic timestamped logging** into `scripts/logs/app_health.log`.
+
+---
+
+## 5. Project Folder Structure
+
+```text
+AccuKnox_Assessment/
+├── Dockerfile                        # Problem Statement 1
+├── .dockerignore
+├── .gitignore
+├── LICENSE
+├── README.md                         # Combined documentation (PS1 + PS2)
+├── app/
+│   └── wisecow.sh
+├── k8s/
+│   ├── namespace.yaml
+│   ├── deployment.yaml
+│   ├── service.yaml
+│   ├── ingress.yaml
+│   └── tls-secret.yaml.example
+├── .github/
+│   └── workflows/
+│       └── ci-cd.yaml
+└── scripts/                          # Problem Statement 2
+    ├── system_monitor.sh             # System Health Monitoring script
+    ├── app_health_checker.sh         # Application Health Checker script
+    └── logs/                         # Created automatically on first run
+        ├── system_monitor.log
+        └── app_health.log
+```
+
+---
+
+## 6. Prerequisites
+
+On Ubuntu / Linux (or WSL 2 Ubuntu on Windows):
+- `bash` (4.0+)
+- Standard core Linux utilities: `hostname`, `date`, `awk`, `free`, `df`, `ps`, `sleep`
+- `curl` (for `app_health_checker.sh`)
+- `shellcheck` *(optional, for static script linting)*
+
+---
+
+## 7. Installation Instructions
+
+```bash
+# Install curl and optional ShellCheck on Ubuntu/Debian
+sudo apt-get update && sudo apt-get install -y curl shellcheck
+
+# Make both scripts executable
+chmod +x scripts/system_monitor.sh scripts/app_health_checker.sh
+```
+
+---
+
+## 8. Execution Commands
+
+### Run System Health Monitor
+```bash
+# Run with default 80% thresholds
+./scripts/system_monitor.sh
+
+# Customize thresholds via CLI flags (-c CPU, -m Memory, -d Disk)
+./scripts/system_monitor.sh -c 75 -m 85 -d 90
+
+# Or via environment variables
+CPU_THRESHOLD=70 MEMORY_THRESHOLD=75 DISK_THRESHOLD=85 ./scripts/system_monitor.sh
+
+# View help
+./scripts/system_monitor.sh -h
+```
+
+### Run Application Health Checker
+```bash
+# Check an HTTP endpoint (default 10s timeout)
+./scripts/app_health_checker.sh http://localhost:4499
+
+# Customize timeout (-t seconds)
+./scripts/app_health_checker.sh -t 5 http://localhost:4499
+
+# Check a self-signed HTTPS endpoint (-k)
+./scripts/app_health_checker.sh -k -t 5 https://wisecow.local:8443
+
+# View help
+./scripts/app_health_checker.sh -h
+```
+
+---
+
+## 9. Explanation of Important Bash Commands
+
+| Command / Construct | Purpose (In Simple Language) |
+|---|---|
+| `read -r ... < /proc/stat` + `awk` | Reads Linux kernel CPU counters twice (1 second apart) and calculates real CPU busy percentage without relying on localized `top` output. |
+| `free -m` | Shows system RAM in megabytes (`Mem:` row gives total and used memory). |
+| `df -Ph /` | Shows root disk `/` usage in POSIX single-line, human-readable format so `awk` always parses columns reliably. |
+| `ps -eo pid,comm,%cpu,%mem --sort=-%cpu \| head -n 6` | Lists running processes sorted from highest CPU usage to lowest, keeping the header + top 5 rows. |
+| `curl -s -o /dev/null -w "%{http_code}\|%{time_total}"` | Sends a silent HTTP request, discards the page body, and prints only the HTTP status code and response duration. |
+| `getopts` | Built-in Bash option parser for clean CLI flags like `-c`, `-m`, `-d`, `-t`, `-k`, and `-h`. |
+| `bash -n <script>` | Checks Bash syntax for errors without executing the script. |
+| `shellcheck <script>` | Static analyzer that warns about quoting, portability, or subtle Bash bugs. |
+
+---
+
+## 10. Expected Output Examples
+
+### `system_monitor.sh`
+```text
+========== SYSTEM HEALTH REPORT ==========
+
+Hostname       : LAPTOP-U28DBK8H
+Date           : 2026-12-09 20:26:40
+
+CPU Usage      : 8%
+CPU Status     : NORMAL (Threshold: 80%)
+
+Memory Usage   : 26% (1995MB / 7783MB)
+Memory Status  : NORMAL (Threshold: 80%)
+
+Disk Usage     : 1% (1.8G / 1007G)
+Disk Status    : NORMAL (Threshold: 80%)
+
+Top CPU Processes:
+    PID COMMAND         %CPU %MEM
+      1 systemd          2.8  0.1
+...
+
+Top Memory Processes:
+    PID COMMAND         %MEM %CPU
+    215 unattended-upgr  0.4  0.8
+...
+
+Overall Status : HEALTHY
+
+===========================================
+```
+
+### `app_health_checker.sh`
+```text
+======= APPLICATION HEALTH CHECK =======
+
+Application URL : http://127.0.0.1:18080/ok
+HTTP Status     : 200
+Response Time   : 0.001420 seconds
+Application     : UP
+Date            : 2026-12-09 20:27:47
+
+========================================
+```
+
+---
+
+## 11. Log File Locations
+
+- **System Monitor Log:** `scripts/logs/system_monitor.log`
+- **Application Health Log:** `scripts/logs/app_health.log`
+
+Both scripts automatically create `scripts/logs/` on their first run and append timestamped `[INFO]`, `[WARNING]`, and `[ERROR]` entries.
+
+---
+
+## 12. Testing Procedures
+
+### Syntax & Static Analysis
+```bash
+bash -n scripts/system_monitor.sh
+bash -n scripts/app_health_checker.sh
+shellcheck scripts/system_monitor.sh scripts/app_health_checker.sh
+```
+
+### System Monitor Test Cases
+1. Run `./scripts/system_monitor.sh` (verify real CPU, Memory, Disk, Top 5 processes, and `HEALTHY` status).
+2. Run `./scripts/system_monitor.sh -c 1 -m 1 -d 1` (verify `WARNING` triggers when usage exceeds thresholds).
+3. Run `./scripts/system_monitor.sh -c 150` (verify invalid threshold error handling).
+4. Run `PATH=/nonexistent /bin/bash ./scripts/system_monitor.sh` (verify missing dependency detection).
+5. Inspect `scripts/logs/system_monitor.log`.
+
+### Application Health Checker Test Cases
+1. Probe a live HTTP `200` server (expect `UP`, exit `0`).
+2. Probe an HTTP `404` endpoint (expect `DOWN`, exit `1`).
+3. Probe a slow endpoint sleeping 4s with `-t 2` (expect `000 (Request Timeout (2s))`, `DOWN`, exit `1`).
+4. Probe an unused local port (expect `000 (Connection Refused)`, `DOWN`, exit `1`).
+5. Probe an unresolvable domain (expect `000 (DNS Resolution Failed)`, `DOWN`, exit `1`).
+6. Pass an invalid URL `not-a-url` and missing URL (expect helpful error messages, exit `1`).
+7. Run with `PATH=/nonexistent` (expect missing `curl` error handling, exit `1`).
+8. Inspect `scripts/logs/app_health.log`.
+
+---
+
+## 13. Actual Testing Results
+
+All tests below were executed in **WSL 2 Ubuntu** on this workstation:
+
+- **Syntax & ShellCheck:** `bash -n` and `shellcheck` passed on both `scripts/system_monitor.sh` and `scripts/app_health_checker.sh` with **0 errors and 0 warnings**.
+- **`system_monitor.sh`:**
+  - Default run: measured `CPU Usage: 8% (NORMAL)`, `Memory Usage: 26% (1995MB / 7783MB) (NORMAL)`, `Disk Usage: 1% (1.8G / 1007G) (NORMAL)`, displayed Top 5 CPU and Top 5 Memory processes, and reported `Overall Status: HEALTHY`.
+  - Low-threshold test (`-c 1 -m 1 -d 1`): measured `CPU Usage: 6% (WARNING)` and `Memory Usage: 26% (WARNING)`, reported `Overall Status: WARNING`, and logged `[WARNING]` entries to `scripts/logs/system_monitor.log`.
+  - Error handling: `-c 150` exited with `Error: CPU threshold must be an integer between 1 and 100 (got '150').`; empty `PATH` exited cleanly with `Error: Missing required command(s): hostname date awk free df ps sleep`.
+- **`app_health_checker.sh`** (tested against a temporary local Python HTTP test server on `127.0.0.1:18080`):
+  - `http://127.0.0.1:18080/ok` → `HTTP Status: 200`, `Response Time: 0.001420 seconds`, `Application: UP` (`exit 0`).
+  - `http://127.0.0.1:18080/missing` → `HTTP Status: 404`, `Application: DOWN` (`exit 1`).
+  - `-t 2 http://127.0.0.1:18080/slow` → `HTTP Status: 000 (Request Timeout (2s))`, `Response Time: 2.002552 seconds`, `Application: DOWN` (`exit 1`).
+  - `http://127.0.0.1:18999` → `HTTP Status: 000 (Connection Refused)`, `Application: DOWN` (`exit 1`).
+  - `-t 3 http://nonexistent.invalid.local` → `HTTP Status: 000 (DNS Resolution Failed)`, `Application: DOWN` (`exit 1`).
+  - Invalid URL (`not-a-url`), missing URL, and missing `curl` (`PATH=/nonexistent`) all exited `1` with clear error messages, and all runs were logged with timestamps in `scripts/logs/app_health.log`.
+
+---
+
+## 14. Screenshots
+
+Add your Problem Statement 2 verification screenshots here before submitting:
+- `[ ]` `system_monitor.sh` normal output and threshold warning output
+- `[ ]` `app_health_checker.sh` UP (`200`) and DOWN (`404` / connection refused / timeout) outputs
+- `[ ]` `scripts/logs/system_monitor.log` and `scripts/logs/app_health.log` contents
+- `[ ]` `bash -n` and `shellcheck` verification output
